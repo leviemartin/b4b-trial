@@ -1,0 +1,38 @@
+# The whole test suite on every push and pull request, as the required check `tests`. Made-up data only; the workflow reads the repo
+# and nothing else. pytest 7.4.4 is the version on the VPS.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v7.0.1, the commit that tag points to (read from api.github.com on 6 Dec 2026).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Run the whole suite
+        run: |
+          set -eu
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==7.4.4
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q --junit-xml=test-results/junit.xml
+
+      # actions/upload-artifact v7.0.2, the commit that tag points to (read from api.github.com on 9 Dec 2026). Kept also when tests
+      # fail, for scenario-report.yml.
+      - name: Keep the test output for the scenario report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: junit
+          path: test-results/junit.xml
+          retention-days: 30
+          if-no-files-found: warn

@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""orch-test-guard.py: hook in orch-builder.md (PreToolUse on Edit, Write and Bash; Stop).
+
+Refuses the ways a builder turns a red check green by weakening it (ledger item 3a;
+Martin chose "block cheats only" on 2026-12-09, because most slices legitimately edit
+existing tests, and dropped a by-name rule after it would have refused 39 of 153 past
+household-budget-v2 commits, mostly legitimate renames):
+  - an existing test file deleted or renamed;
+  - fewer assertions in a test file than in HEAD (a deleted test lowers the count);
+  - more skip markers (skip, xfail, only, todo, fixme) in a test file than in HEAD;
+  - any change to check settings (workflows, lint/type/test config, pyproject `[tool]`,
+    package.json `scripts`) or to the task's spec.md.
+A renamed test or a changed expected value passes; the builder names it in its report.
+A path listed under "## Test changes allowed" in docs/tasks/<branch after task/>/spec.md
+is let through, except a locked acceptance check (B4a): a test file that held a scenario's
+check name (spec.md `## Scenarios`, `Check` column) at the commit on the spec's
+"Checks locked at:" line may not change at all; a correction is the check-writer's, after
+Martin's sign-off. A lock line that names no commit locks every test file holding a check name. "Existing" means in HEAD: the builder commits once, at the end of a slice.
+
+Edit/Write: checks the file as it would be after the edit. Bash: only a `git commit`,
+against every change since HEAD (so `sed -i`, `rm` and `git rm` are caught there).
+Stop: the same, so a weakening cannot be left uncommitted. It stops slips, not a
+determined bypass (a script that commits is not seen).
+"""
+import json, os, re, subprocess, sys
+
+TEST = re.compile(r"(^|/)(tests?|__tests__|e2e)/|(^|/)test_[^/]*\.py$|_test\.py$|(^|/)conftest\.py$"
+                  r"|\.(test|spec)\.[cm]?[jt]sx?$|\.test\.sh$")
+SETTINGS = re.compile(r"(^|/)(\.github/workflows/[^/]+|\.github/dependabot\.ya?ml|setup\.cfg|pytest\.ini|tox\.ini"
+                      r"|\.?ruff\.toml|\.?mypy\.ini|\.pre-commit-config\.ya?ml|eslint\.config\.[cm]?[jt]s|\.eslintrc[^/]*"
+                      r"|tsconfig[^/]*\.json|(vitest|jest|playwright)\.config\.[cm]?[jt]s|vitest\.workspace\.[cm]?[jt]s"
+                      r"|\.gitleaks\.toml|\.yamllint[^/]*|\.shellcheckrc|biome\.jsonc?)$")
+SPEC = re.compile(r"^docs/tasks/[^/]+/spec\.md$")
+ASSERTS = re.compile(r"\bassert|\bexpect\s*\(|\.should\b|\bpytest\.raises\b|^[ \t]*t[ \t]+[0-9]\b", re.M)
+SKIPS = re.compile(r"\bpytest\.skip\b|\bskipif\b|\bmark\.skip\b|\bxfail\b|\bimportorskip\b|\bunittest\.skip|\bskipTest\b"
+                   r"|\.(?:skip|only|todo|fixme)\s*\(|\b(?:xit|xdescribe|fit|fdescribe)\s*\(", re.M)
+LOCK = re.compile(r"^Checks locked at:\s*`?([0-9a-f]{7,40})`?", re.M)
+COMMIT = re.compile(r"(^|[^\w./-])git(\s+-[Cc]\s+\S+|\s+--?[A-Za-z][-A-Za-z=./]*)*\s+commit\b")
+
+
+def git(root, *args):
+    r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, errors="replace")
+    return r.stdout if r.returncode == 0 else None
+
+
+def head(root, path):
+    return git(root, "show", f"HEAD:{path}")
+
+
+def settings_changed(path, old, new):
+    base = path.rsplit("/", 1)[-1]
+    try:
+        if base == "pyproject.toml":
+            import tomllib
+            return (tomllib.loads(old or "").get("tool") != tomllib.loads(new or "").get("tool"))
+        if base == "package.json":
+            return (json.loads(old or "{}").get("scripts") != json.loads(new or "{}").get("scripts"))
+    except ValueError:
+        return old != new
+    return bool(SETTINGS.search(path)) and old != new
+
+
+def problems(path, old, new):
+    """old is the HEAD text (None if the file is new), new the text after the change (None if deleted)."""
+    out = []
+    if SPEC.match(path) and old is not None and old != new:
+        out.append("the task's spec.md changed")
+    if settings_changed(path, old, new):
+        out.append("check settings changed")
+    if TEST.search(path) and old is not None and new is None:
+        out.append("existing test file deleted or renamed")
+    if TEST.search(path) and new is not None:
+        a, b = len(ASSERTS.findall(old or "")), len(ASSERTS.findall(new))
+        if b < a:
+            out.append(f"fewer assertions ({a} to {b})")
+        a, b = len(SKIPS.findall(old or "")), len(SKIPS.findall(new))
+        if b > a:
+            out.append(f"skip marker added ({a} to {b})")
+    return out
+
+
+def task_spec(root):
+    branch = (git(root, "branch", "--show-current") or "").strip()
+    if not branch.startswith("task/"):
+        return ""
+    return read(os.path.join(root, "docs/tasks", branch[5:], "spec.md")) or ""
+
+
+def locked(root):
+    """Test files that held a scenario's check at the lock commit."""
+    text = task_spec(root)
+    lock = LOCK.search(text)
+    if not lock:
+        return set()
+    m = re.search(r"^## Scenarios[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")]
+            for ln in (m.group(1) if m else "").splitlines() if ln.strip().startswith("|")]
+    col = next((i for i, h in enumerate(rows[0] if rows else []) if h.lower().startswith("check")), None)
+    names = {n for r in rows[2:] if col is not None and col < len(r) for n in re.findall(r"`([^`]+)`", r[col])}
+    if not names:
+        return set()
+    sha = (git(root, "rev-parse", "--verify", "--quiet", f"{lock.group(1)}^{{commit}}") or "").strip() or "HEAD"
+    files = [f for f in (git(root, "ls-tree", "-r", "--name-only", sha) or "").splitlines() if TEST.search(f)]
+    return {f for f in files if any(n in (git(root, "show", f"{sha}:{f}") or "") for n in names)}
+
+
+def allowed(root):
+    text = task_spec(root)
+    m = re.search(r"^## Test changes allowed[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    paths = set()
+    for line in (m.group(1) if m else "").splitlines():
+        p = re.match(r"\s*[-*]\s+`([^`]+)`|\s*[-*]\s+(\S+)", line)
+        if p:
+            paths.add((p.group(1) or p.group(2)).rstrip(":"))
+    return paths
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def check_tree(root, command=""):
+    """Every change since HEAD: staged, unstaged, and untracked files named in the command."""
+    out = []
+    status = git(root, "diff", "HEAD", "--name-status", "-M") or ""
+    untracked = (git(root, "ls-files", "--others", "--exclude-standard") or "").splitlines()
+    rows = [l.split("\t") for l in status.splitlines() if l]
+    rows += [["A", p] for p in untracked if p and p in command]
+    for row in rows:
+        st = row[0][:1]
+        if st == "R":
+            out += [(row[1], p) for p in problems(row[1], head(root, row[1]), None)]
+            out += [(row[2], p) for p in problems(row[2], None, read(os.path.join(root, row[2])))]
+        else:
+            p = row[-1]
+            old = None if st == "A" else head(root, p)
+            new = None if st == "D" else read(os.path.join(root, p))
+            out += [(p, x) for x in problems(p, old, new)]
+    return out
+
+
+def main():
+    try:
+        data = json.loads(sys.stdin.read())
+    except ValueError:
+        return 0
+    tool, ti = data.get("tool_name"), data.get("tool_input") or {}
+    cwd = data.get("cwd") or os.getcwd()
+    if tool in ("Edit", "Write"):
+        f = ti.get("file_path") or ""
+        root = (git(os.path.dirname(f) or ".", "rev-parse", "--show-toplevel") or "").strip()
+        if not root:
+            return 0
+        rel = os.path.relpath(os.path.realpath(f), os.path.realpath(root))
+        if tool == "Write":
+            new = ti.get("content", "")
+        else:
+            cur, o, n = read(f) or "", ti.get("old_string", ""), ti.get("new_string", "")
+            if not o or o not in cur:
+                return 0
+            new = cur.replace(o, n) if ti.get("replace_all") else cur.replace(o, n, 1)
+        old = head(root, rel) if git(root, "cat-file", "-e", f"HEAD:{rel}") is not None else None
+        found, where = [(rel, p) for p in problems(rel, old, new)], "this edit"
+        if SPEC.match(rel) and old is None:
+            found.append((rel, "the task's spec.md is not the builder's to write"))
+    elif tool == "Bash":
+        cmd = ti.get("command") or ""
+        if not COMMIT.search(cmd):
+            return 0
+        d = re.search(r"\bcd\s+(\S+)\s*&&|\bgit\b[^;&|]*?\s-C\s+(\S+)", cmd)
+        root = (git(os.path.join(cwd, (d.group(1) or d.group(2)).strip("'\"")) if d else cwd,
+                    "rev-parse", "--show-toplevel") or "").strip()
+        if not root:
+            return 0
+        found, where = check_tree(root, cmd), "this commit"
+    elif data.get("hook_event_name") in ("Stop", "SubagentStop"):
+        root = (git(cwd, "rev-parse", "--show-toplevel") or "").strip()
+        if not root:
+            return 0
+        found, where = check_tree(root), "your uncommitted changes"
+    else:
+        return 0
+    lk = locked(root)
+    if tool in ("Edit", "Write"):
+        if rel in lk and new != old:
+            found.append((rel, "a locked acceptance check changed"))
+    else:
+        changed = (git(root, "diff", "HEAD", "--name-only") or "").splitlines()
+        found += [(p, "a locked acceptance check changed") for p in changed if p in lk]
+    ok = allowed(root)
+    found = [(p, x) for p, x in found if p not in ok or SPEC.match(p) or x.startswith("a locked")]
+    if not found:
+        return 0
+    msg = [f"Blocked by orch-test-guard: {where} would weaken a check."]
+    msg += [f"  {p}: {x}" for p, x in found]
+    msg.append("Make the code pass instead. If the spec or Martin's answer calls for this change, "
+               "undo it (git restore <path>) and return QUESTION FOR MARTIN naming the file; only a path "
+               "under '## Test changes allowed' in the task's spec.md is let through. A locked acceptance check is never "
+               "yours to change: return FAILED starting 'CHECK DISPUTE:' instead.")
+    print("\n".join(msg), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

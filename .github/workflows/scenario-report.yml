@@ -1,0 +1,139 @@
+# Scenario report (B1 of the workflow fixes; script and rules in ~/AI/scripts/scenario-report/). When `checks` finishes for a pull
+# request from a task/ branch, main's copy of tools/scenario_report/ reads that run's test output, the test output of the run on
+# main where the branch started, the task's spec.md and the branch's changes, and posts one report on the pull request (updated in
+# place on later runs, and kept in this run's summary). It runs main's workflow file and main's script: the branch is checked out as
+# data only and none of its code runs. A RED verdict does not fail this run; the report says it. Copied from
+# ~/AI/templates/shared/; the drift check compares the copy.
+name: scenario-report
+
+on:
+  workflow_run:
+    workflows: [checks]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+# One report run at a time per branch and event, so an older run cannot post after a newer one, and the push event's run (which
+# skips itself) cannot cancel the pull request's.
+concurrency:
+  group: scenario-report-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.event }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' && startsWith(github.event.workflow_run.head_branch, 'task/')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v7.0.1, the commit that tag points to (read from api.github.com on 9 Dec 2026). Main: the script that judges.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: judge
+
+      # The branch under review, as data, with full history for the merge base and the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          path: branch
+
+      # Step 1, with the token: which pull requests (every open one whose head is this commit, on any page; the one into the default branch gets the report, the others a short RED), the two test outputs, the owner's comments (only from the owner's own account, never one edited, never one an app posted in the owner's name: agents act as a collaborator account, and a collaborator may edit anyone's comment). Values go to files, never into the script.
+      - name: Gather what the report reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CHECKS_RUN: ${{ github.event.workflow_run.id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -u
+          out="$RUNNER_TEMP/report"
+          mkdir -p "$out"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" \
+            | jq -rs --arg b "$HEAD_BRANCH" --arg s "$HEAD_SHA" --arg d "$DEFAULT_BRANCH" \
+                '[.[][] | select(.state == "open" and .head.ref == $b and .head.sha == $s)] | sort_by(.base.ref != $d, .number) | .[] | "\(.number) \(.base.ref)"' > "$out/prs"
+          read -r pr base_ref < "$out/prs" || true
+          if [ -z "${pr:-}" ]; then echo "no open pull request with head $HEAD_SHA on $HEAD_BRANCH"; exit 0; fi
+          printf '%s' "$pr" > "$out/pr"
+          printf '%s' "$base_ref" > "$out/base_ref"
+          gh run download "$CHECKS_RUN" -R "$GITHUB_REPOSITORY" -n junit -D "$out/run" || echo "run $CHECKS_RUN left no test output"
+          # Full ref names: a tag called origin/main cannot stand in for the base branch.
+          start=$(git -C branch merge-base "refs/remotes/origin/$base_ref" HEAD)
+          base_run=$(gh run list -R "$GITHUB_REPOSITORY" -w checks.yml -b "$base_ref" -c "$start" -e push -s completed -L 1 --json databaseId -q '.[0].databaseId // empty')
+          if [ -n "$base_run" ]; then
+            gh run download "$base_run" -R "$GITHUB_REPOSITORY" -n junit -D "$out/base" || echo "run $base_run left no test output"
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+            | jq -s --arg id "$OWNER_ID" '[.[][] | select(.author_association == "OWNER" and .user.id == ($id | tonumber) and .updated_at == .created_at and .performed_via_github_app == null) | {node_id, body}]' > "$out/owner.json"
+          # REST times are whole seconds, so an edit in the same second as the comment looks unedited there; GraphQL's lastEditedAt shows it.
+          jq -c '. as $c | range(0; length; 100) | {query: "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id lastEditedAt } } }", variables: {ids: [$c[.:(. + 100)][].node_id]}}' "$out/owner.json" \
+            | while read -r request; do
+                # gh exits non-zero when the answer holds errors; a field it could not resolve reads as null, so that answer is dropped whole.
+                if answer=$(printf '%s' "$request" | gh api graphql --input -); then printf '%s\n' "$answer"; else echo "edit times could not be read; those comments do not count" >&2; fi
+              done > "$out/edits.json"
+          jq -s --slurpfile owner "$out/owner.json" '[.[] | objects | select(has("errors") | not) | (.data.nodes // [])[] | objects | select(.id and has("lastEditedAt") and .lastEditedAt == null) | .id] as $ok | [$owner[0][] | select(.node_id | IN($ok[])) | .body]' "$out/edits.json" > "$out/signoffs.json"
+
+      # Step 2, without the token: main's script reads the branch as data.
+      - name: Write the report
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -u
+          out="$RUNNER_TEMP/report"
+          [ -s "$out/pr" ] || exit 0
+          base_ref=$(cat "$out/base_ref")
+          # allowed() of the 3a hook reads the task folder from the branch name.
+          git -C branch switch -q -c "$HEAD_BRANCH"
+          python3 judge/tools/scenario_report/scenario_report.py --repo branch --base "refs/remotes/origin/$base_ref" \
+            --default-branch "$DEFAULT_BRANCH" --checks-conclusion "$CONCLUSION" \
+            --junit "$out/run/junit.xml" --baseline "$out/base/junit.xml" --signoffs "$out/signoffs.json" \
+            --run-url "$RUN_URL" --out "$out/report.md" || true
+          if [ ! -s "$out/report.md" ]; then
+            printf '<!-- scenario-report -->\n## Scenario report: RED\n\nRED: report could not be produced (the script wrote nothing).\n' > "$out/report.md"
+          fi
+          if [ -s "$out/report.md.whole" ]; then cat "$out/report.md.whole" >> "$GITHUB_STEP_SUMMARY"; else cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      # Step 3, with the token: post only while the pull request is still open, on the same base, with this commit as its head; the run for a
+      # newer commit posts its own.
+      # Every other open pull request with this head gets a short RED, so a decoy pull request cannot leave an older GREEN on one moved to another base.
+      - name: Post the report on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -u
+          out="$RUNNER_TEMP/report"
+          [ -s "$out/pr" ] || exit 0
+          pr=$(cat "$out/pr")
+          base_ref=$(cat "$out/base_ref")
+          # If GitHub refuses the report, a short RED replaces the old one, so an older verdict never stays on show.
+          printf '<!-- scenario-report -->\n## Scenario report: RED\n\nRED: report could not be posted; it is in the summary of %s.\n\nCommit: %s.\n' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "${HEAD_SHA:0:7}" > "$out/short.md"
+          printf '<!-- scenario-report -->\n## Scenario report: RED\n\nRED: this pull request does not target the default branch; the scenario report for commit %s is on pull request #%s.\n' \
+            "${HEAD_SHA:0:7}" "$pr" > "$out/other.md"
+          post() {  # pull request, its base when Step 1 read it, report file
+            now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$1" --jq '"\(.state) \(.base.ref) \(.head.sha)"')
+            if [ "$now" != "open $2 $HEAD_SHA" ]; then echo "pull request $1 is now $now; not posting the report for $2 $HEAD_SHA"; return 0; fi
+            id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$1/comments" \
+              | jq -rs '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- scenario-report -->")))] | last | .id // empty')
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$3" > /dev/null \
+                || gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$out/short.md" > /dev/null
+            else
+              gh pr comment "$1" -R "$GITHUB_REPOSITORY" --body-file "$3" \
+                || gh pr comment "$1" -R "$GITHUB_REPOSITORY" --body-file "$out/short.md"
+            fi
+          }
+          post "$pr" "$base_ref" "$out/report.md"
+          tail -n +2 "$out/prs" | while read -r other other_base; do post "$other" "$other_base" "$out/other.md"; done
