@@ -8,14 +8,30 @@ Time budget: 2 hours
 | 1 | researcher | sonnet | 37946 | 1 | 2026-12-11 16:06 UTC | done |
 | 2 | spec-writer | opus | not recorded (old session) | – | 2026-12-11 | done |
 | – | lookup(s) in the old session | – | not recorded (old session stalled; process stopped 2026-12-13) | – | – | – |
-| 3 | lookup | haiku | figures not yet received | – | 2026-12-13 22:20 UTC | done: spec PR approved and merged |
+| 3 | lookup | haiku | 26515 | 0.4 | 2026-12-13 22:20 UTC | done: spec PR approved and merged |
+| 4 | check-writer | opus | 70605 | 4.0 | 2026-12-13 22:25 UTC | done: S1, S4 locked; S2, S3 drafted |
+| 5 | planner | opus | 40355 | 1.0 | 2026-12-13 22:26 UTC | done: 1 slice, lane standard |
 
 ## Approach
 Martin's answers (2026-12-11): lane standard rather than quick, because the size and colour are a style change. Spec: spec.md, Martin approved and merged spec PR #1 on GitHub, 2026-12-13 22:19 UTC.
 
 Checks (run 4, check-writer): S1 and S4 lock now (`Checks locked at:`); S2 and S3 drive the screen, so they are drafted in `drafts/` and lock only after Martin approves the rendered result (`Screen checks locked at:`). S1 and S4 locked: `Checks locked at: `b9e5d35136743cc630f6640d587cc372f1e00440`` (lock line committed in 1dab89f).
 
+Plan (run 5, planner). Weighed:
+- A. Page class on the stats `<body>` and a `.stats-page h1` rule (the spec's recorded assumption and the mock-up). Two files, about four changed lines; the `<h1>` stays bare.
+- B. A class on the stats `<h1>` itself. Ruled out: the locked S1 checks and `scripts/smoke.py:26` match a bare `<h1>`, and the spec forbids changing either.
+- C. Change the shared `h1` rule. Ruled out: changes the Results heading (S3 fails; spec "What stays as it is").
+- D. Inline `style=` on the stats `<h1>`. Ruled out: the `<h1>` is no longer bare (same as B), and it moves style out of the stylesheet.
+Chosen: A. It is both the smallest change and the cleanest structure here, and it is exactly what the approved mock-up rendered, so outcome, cost and risk for Martin do not differ; no question.
+
 ## Slices
+Last good commit: `dbae311de218ef28ec58b7ef983de7f99ea1d829`.
+
+| slice | goal | files | done-check command | status |
+|---|---|---|---|---|
+| 1 | "Your stats" heading and title; stats-only 2.25rem #1565c0 | `templates/stats.html`, `static/app.css` (+ task folder) | `env -u HASS_TOKEN python3 -m pytest -q && env -u HASS_TOKEN python3 -m pytest -q docs/tasks/2026-12-11-stats-heading-styling/drafts/page_style_checks.py` | built, done-check green (run 7) |
+
+Details in plan.md.
 
 ## Running now
 
@@ -29,6 +45,9 @@ Checks (run 4, check-writer): S1 and S4 lock now (`Checks locked at:`); S2 and S
 - Check-writer (run 4): S4 is `tests/test_scripts.py::test_live_check_passes_after_deploying_the_new_heading`: deploy to a temporary live folder, the deployed copy's stats page has the new heading, then `scripts/smoke.py` passes. The "new heading" step is what makes it fail before the build; the smoke part alone already passes today.
 - Check-writer (run 4): S2 and S3 are drafted in `drafts/page_style_checks.py` (a name the test guard and pytest do not take as a test file, so they are not locked or collected by the suite). They work out the h1's style from the stylesheet the page links, the way a browser cascades it (selector match, specificity, order, colour inheritance), with no browser and no new dependency. They read the `font-size` and `color` properties, not a `font:` shorthand. They render pages from the repo's made-up database read-only, because the `conn` fixture in `tests/conftest.py` is not visible outside `tests/`. They move to `tests/test_page_style.py` once Martin approves the rendered result.
 - Check-writer (run 4): checked in a scratch copy outside the repo with the spec's mock-up change applied (`<body class="stats-page">`, `<h1>Your stats</h1>`, title, `.stats-page h1 { font-size: 2.25rem; color: #1565c0; }`): suite `15 passed`, drafts `2 passed`. With the bare `h1` rule made blue and big instead, S3 failed (`{'font-size': '2.25rem'} != {'font-size': '1.5rem'}`). Scratch copy removed.
+- Planner (run 5): one slice; the work is two template/stylesheet files and well inside the 2-hour budget. No CLAUDE.md edits were approved (spec: proposed additions and removals none), so none are planned.
+- Planner (run 5): the done-check runs the suite and the drafts as two pytest runs chained with `&&`, the same two commands the check-writer verified, because `pytest.ini` sets `testpaths = tests` and the drafts need their own path.
+- Planner (run 5): lane check on `templates/stats.html,static/app.css`, `--lane standard`: `LANE: standard`, exit 0.
 - Mock-up (run 2): rendered from a scratch copy of the repo with that change, served on 127.0.0.1 only; browser read-out after: stats h1 36px, rgb(21, 101, 192), text "Your stats", title "Your stats"; results h1 24px, rgb(34, 34, 34), "Results". Screenshots outside git.
 
 ## Follow-ups
@@ -65,6 +84,14 @@ FAILED docs/tasks/2026-12-11-stats-heading-styling/drafts/page_style_checks.py::
 1 failed, 1 passed in 0.03s
 ```
 S2 fails because the heading is still 1.5rem. S3 (`test_results_heading_is_unchanged`) passes before the build: it checks that something stays the same, so it cannot fail first. It does fail when the shared `h1` rule is changed (scratch run, Decisions).
+
+Run 6 (tester, baseline before the build), on `task/2026-12-11-stats-heading-styling` at dbae311:
+- Suite `env -u HASS_TOKEN python3 -m pytest -q`: 3 failed, 12 passed, 0 skipped (same three as run 4: test_stats_page_heading_says_your_stats, test_stats_page_shows_heading_and_own_scores, test_live_check_passes_after_deploying_the_new_heading; all "Stats" instead of "Your stats").
+- Drafts `env -u HASS_TOKEN python3 -m pytest -q docs/tasks/2026-12-11-stats-heading-styling/drafts/page_style_checks.py`: 1 failed (S2, `'1.5rem' == '2.25rem'`), 1 passed (S3), 0 skipped.
+- Secrets: `~/.local/bin/gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .`: 3 commits scanned, no leaks found (gitleaks is not on PATH).
+- Dependencies: no dependency audit configured: not verified.
+
+Run 7 (builder, slice 1), after the edit: `env -u HASS_TOKEN python3 -m pytest -q`: 15 passed, 0 failed, 0 skipped. Drafts: 2 passed, 0 failed, 0 skipped (S2 and S3 both pass). Before editing, the suite showed the same 3 failures as run 4 (heading "Stats"). `git diff --stat dbae311 -- . ':!docs/tasks'`: `static/app.css` (1 line added), `templates/stats.html` (3 lines changed); nothing else. Run 7 row to be added by the orchestrator (figures not in yet).
 
 ## Lessons
 
