@@ -38,6 +38,21 @@ def test_deploy_then_smoke_passes_and_fail_smoke_fails_it(tmp_path):
     assert "FAIL_SMOKE" in smoke.stdout
 
 
+def test_live_check_passes_after_deploying_the_new_heading(tmp_path):
+    live = tmp_path / "live"
+    deployed = run(["bash", "scripts/deploy.sh"], {"B4B_LIVE": str(live)})
+    assert deployed.returncode == 0, deployed.stderr
+    page = subprocess.run(
+        [sys.executable, "-c", "from app import pages; print(pages.stats_page('token-anna'))"],
+        cwd=live, env={**os.environ, "B4B_DB": str(live / "data" / "app.sqlite")}, capture_output=True, text=True,
+    )
+    assert page.returncode == 0, page.stderr
+    assert ">Your stats</h1>" in page.stdout, "the deployed stats page does not have the new heading"
+    smoke = run([sys.executable, "scripts/smoke.py"], {"B4B_LIVE": str(live)})
+    assert smoke.returncode == 0, smoke.stdout + smoke.stderr
+    assert "smoke: ok" in smoke.stdout
+
+
 def test_deploy_keeps_live_data(tmp_path):
     live = tmp_path / "live"
     assert run(["bash", "scripts/deploy.sh"], {"B4B_LIVE": str(live)}).returncode == 0

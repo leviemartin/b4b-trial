@@ -1,11 +1,23 @@
+import re
+
 import pytest
 
 from app import messages, pages
 
 
+def _texts(tag, html):
+    return [t.strip() for t in re.findall(rf"<{tag}\b[^>]*>(.*?)</{tag}>", html, re.S)]
+
+
+def test_stats_page_heading_says_your_stats(conn):
+    html = pages.stats_page("token-anna", conn)
+    assert _texts("h1", html) == ["Your stats"]
+    assert _texts("title", html) == ["Your stats"]
+
+
 def test_stats_page_shows_heading_and_own_scores(conn):
     html = pages.stats_page("token-anna", conn)
-    assert "<h1>Stats</h1>" in html
+    assert "<h1>Your stats</h1>" in html
     assert "Mean: 8.0" in html
     assert "Median: 8.0" in html
 

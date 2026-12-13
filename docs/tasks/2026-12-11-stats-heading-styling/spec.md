@@ -31,10 +31,10 @@ The Check column stays empty until the check-writer names each test.
 
 | ID | Scenario | Check | May fake |
 |---|---|---|---|
-| S1 | You open the stats page and the heading says "Your stats" | | |
-| S2 | On the stats page the heading is bigger and blue (2.25rem, #1565c0) | | |
-| S3 | You open the results page and its heading is unchanged ("Results", 1.5rem, #222) | | |
-| S4 | After the deploy, the live check still passes | | |
+| S1 | You open the stats page and the heading says "Your stats" | `test_stats_page_heading_says_your_stats` | |
+| S2 | On the stats page the heading is bigger and blue (2.25rem, #1565c0) | `test_stats_heading_is_bigger_and_blue` | |
+| S3 | You open the results page and its heading is unchanged ("Results", 1.5rem, #222) | `test_results_heading_is_unchanged` | |
+| S4 | After the deploy, the live check still passes | `test_live_check_passes_after_deploying_the_new_heading` | |
 
 ## Test changes allowed
 - `tests/test_pages.py`: the assertion on `<h1>Stats</h1>` becomes "Your stats" (S1, the heading text changes)
