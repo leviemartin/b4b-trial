@@ -4,4 +4,4 @@ Finished since last prune review: 0
 
 | date | title | status | due | folder |
 |---|---|---|---|---|
-| 2026-12-11 | Stats heading styling | waiting for you | | docs/tasks/2026-12-11-stats-heading-styling/ |
+| 2026-12-11 | Stats heading styling | building | | docs/tasks/2026-12-11-stats-heading-styling/ |
