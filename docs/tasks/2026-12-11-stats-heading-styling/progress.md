@@ -11,6 +11,8 @@ Time budget: 2 hours
 | 3 | lookup | haiku | 26515 | 0.4 | 2026-12-13 22:20 UTC | done: spec PR approved and merged |
 | 4 | check-writer | opus | 70605 | 4.0 | 2026-12-13 22:25 UTC | done: S1, S4 locked; S2, S3 drafted |
 | 5 | planner | opus | 40355 | 1.0 | 2026-12-13 22:26 UTC | done: 1 slice, lane standard |
+| 6 | tester | sonnet | 22181 | 0.4 | 2026-12-13 22:26 UTC | done: baseline 3 failed / 12 passed as expected |
+| 7 | builder | sonnet | 26690 | 0.6 | 2026-12-13 22:27 UTC | done: slice 1, attempt 1 |
 
 ## Approach
 Martin's answers (2026-12-11): lane standard rather than quick, because the size and colour are a style change. Spec: spec.md, Martin approved and merged spec PR #1 on GitHub, 2026-12-13 22:19 UTC.
@@ -92,6 +94,12 @@ Run 6 (tester, baseline before the build), on `task/2026-12-11-stats-heading-sty
 - Dependencies: no dependency audit configured: not verified.
 
 Run 7 (builder, slice 1), after the edit: `env -u HASS_TOKEN python3 -m pytest -q`: 15 passed, 0 failed, 0 skipped. Drafts: 2 passed, 0 failed, 0 skipped (S2 and S3 both pass). Before editing, the suite showed the same 3 failures as run 4 (heading "Stats"). `git diff --stat dbae311 -- . ':!docs/tasks'`: `static/app.css` (1 line added), `templates/stats.html` (3 lines changed); nothing else. Run 7 row to be added by the orchestrator (figures not in yet).
+
+Run 8 (tester), after slice 1 (7dde3b4):
+- `env -u HASS_TOKEN python3 -m pytest -q`: 15 passed, 0 failed, 0 skipped.
+- `env -u HASS_TOKEN python3 -m pytest -q docs/tasks/2026-12-11-stats-heading-styling/drafts/page_style_checks.py`: 2 passed, 0 failed, 0 skipped.
+- Secrets: gitleaks not installed (`command not found`): not verified.
+- Dependencies: no dependency audit configured: not verified.
 
 ## Lessons
 
