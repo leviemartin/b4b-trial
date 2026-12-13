@@ -36,6 +36,8 @@ The Check column stays empty until the check-writer names each test.
 | S3 | You open the results page and its heading is unchanged ("Results", 1.5rem, #222) | `test_results_heading_is_unchanged` | |
 | S4 | After the deploy, the live check still passes | `test_live_check_passes_after_deploying_the_new_heading` | |
 
+Checks locked at: `b9e5d35136743cc630f6640d587cc372f1e00440`
+
 ## Test changes allowed
 - `tests/test_pages.py`: the assertion on `<h1>Stats</h1>` becomes "Your stats" (S1, the heading text changes)
 
