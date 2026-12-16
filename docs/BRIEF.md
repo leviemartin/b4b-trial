@@ -5,3 +5,5 @@ A throwaway app for trying the quick and high-risk lanes of `/orchestrate`: a st
 ## Sensitive data
 
 Yes. Made-up results of two users.
+
+A line to show how a RED report behaves.
