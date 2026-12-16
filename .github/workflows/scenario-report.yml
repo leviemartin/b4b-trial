@@ -2,8 +2,9 @@
 # request from a task/ branch, main's copy of tools/scenario_report/ reads that run's test output, the test output of the run on
 # main where the branch started, the task's spec.md and the branch's changes, and posts one report on the pull request (updated in
 # place on later runs, and kept in this run's summary). It runs main's workflow file and main's script: the branch is checked out as
-# data only and none of its code runs. A RED verdict does not fail this run; the report says it. Copied from
-# ~/AI/templates/shared/; the drift check compares the copy.
+# data only and none of its code runs. A RED verdict does not fail this run; it goes on the commit as the status `scenario-report`,
+# which the rule set of main requires, so RED blocks the merge (16 Dec 2026). Copied from ~/AI/templates/shared/; the drift check
+# compares the copy.
 name: scenario-report
 
 on:
@@ -15,6 +16,7 @@ permissions:
   contents: read
   actions: read
   pull-requests: write
+  statuses: write
 
 # One report run at a time per branch and event, so an older run cannot post after a newer one, and the push event's run (which
 # skips itself) cannot cancel the pull request's.
@@ -30,6 +32,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # First, so that no earlier green stands on this commit while the report is written, or when this run dies.
+      - name: Reset the status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=pending -f context=scenario-report \
+            -f "description=The report is being written" > /dev/null
+
       # actions/checkout v7.0.1, the commit that tag points to (read from api.github.com on 9 Dec 2026). Main: the script that judges.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -122,6 +134,12 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "${HEAD_SHA:0:7}" > "$out/short.md"
           printf '<!-- scenario-report -->\n## Scenario report: RED\n\nRED: this pull request does not target the default branch; the scenario report for commit %s is on pull request #%s.\n' \
             "${HEAD_SHA:0:7}" "$pr" > "$out/other.md"
+          # The verdict on the commit, before the comments: only the script's own GREEN heading, on line 2, counts as GREEN.
+          state=failure
+          if [ "$(sed -n 2p "$out/report.md")" = "## Scenario report: GREEN" ]; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f "state=$state" -f context=scenario-report \
+            -f "description=The report is on pull request #$pr" \
+            -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
           post() {  # pull request, its base when Step 1 read it, report file
             now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$1" --jq '"\(.state) \(.base.ref) \(.head.sha)"')
             if [ "$now" != "open $2 $HEAD_SHA" ]; then echo "pull request $1 is now $now; not posting the report for $2 $HEAD_SHA"; return 0; fi
@@ -137,3 +155,24 @@ jobs:
           }
           post "$pr" "$base_ref" "$out/report.md"
           tail -n +2 "$out/prs" | while read -r other other_base; do post "$other" "$other_base" "$out/other.md"; done
+
+  # The status is required on every pull request into main, so one from another branch (spec, quick, records, Dependabot) is told that it
+  # needs no report. A commit that is also the tip of a task/ branch gets its status from the report only.
+  no-report:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' && !startsWith(github.event.workflow_run.head_branch, 'task/')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say that no report is needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          task=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/task/" \
+            | jq -rs --arg s "$HEAD_SHA" '[.[][] | select(.object.sha == $s) | .ref] | first // empty')
+          if [ -n "$task" ]; then echo "$task is at this commit too; its report sets the status"; exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=success -f context=scenario-report \
+            -f "description=No report needed: not a task/ branch" > /dev/null
