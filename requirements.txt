@@ -1,2 +1,2 @@
 # Old on purpose, so Dependabot has something to update; nothing installs this file.
-idna==3.6
+idna==3.22
