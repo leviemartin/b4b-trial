@@ -11,6 +11,9 @@ Time budget: 2 hours
 | 2 | spec-writer | opus | 90400 | 3 | 2026-12-17 01:58 CET | 96760 | done: Write spec, open spec pull request |
 | 3 | lookup | haiku | 17189 | 0 | 2026-12-17 02:06 CET | 75928 | done: Compare progress.md with git and GitHub |
 | 4 | check-writer | opus | 82462 | 3 | 2026-12-17 02:09 CET | 76413 | done: Write and lock the acceptance checks S1-S6, X1, X2 |
+| 5 | planner | opus | 58664 | 1 | 2026-12-17 02:10 CET | 80768 | not finished: Plan the slices and run the lane check |
+| 6 | tester | sonnet | 20807 | 0 | 2026-12-17 02:11 CET | 88060 | done: Baseline test run before slice 1 |
+| 7 | check-writer | opus | 87729 | 0 | 2026-12-17 02:11 CET | 88060 | done, resume of 4: Write and lock the acceptance checks S1-S6, X1, X2 |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
@@ -24,7 +27,7 @@ Details in `plan.md`.
 
 | # | slice | files | checks it turns green | status |
 |---|---|---|---|---|
-| 1 | The migration that deletes the old results | `migrations/0002_delete_results_before_2025.sql` (new) | S1, S2, S4, S5, X2; S3, S6 and X1 stay green | not started |
+| 1 | The migration that deletes the old results | `migrations/0002_delete_results_before_2025.sql` (new) | S1, S2, S4, S5, X2; S3, S6 and X1 stay green | built, 21 passed, committed |
 
 ## Running now
 
@@ -47,6 +50,8 @@ Details in `plan.md`.
 - Plan run: the done-check also compares the code, sample database, tests and first migration with the commit that locked the checks (271f705), so a change outside the slice turns it red. It compares with that commit and not with main, because main can move.
 - Plan run, known limit: `app/db.py` records a migration just after the file's own COMMIT. A crash exactly between the two leaves the results deleted but the migration unrecorded; the next update then runs the same deletion again, which finds nothing more to delete. Read from the code, not tried.
 - Plan run, lane check on the planned file: "LANE: high-risk", "touches a high-risk path: migrations/0002_delete_results_before_2025.sql", exit 0.
+- Build run: migration is `BEGIN; DELETE FROM results WHERE taken_on < '2025-01-01'; COMMIT;` with a two-line comment. Selected by date, no row numbers; `schema_migrations` record left to app/db.py. No live subject or score in the file.
+- Build run: before the file, 16 passed, 5 failed (S1, S2, S4, S5, X2), the failures for want of the deletion. After: 21 passed, 0 failed, 0 skipped; the comparison half of the done-check exits 0. No database was opened outside pytest's temporary folders; no deploy, smoke or backup script run.
 
 ## Follow-ups
 See "Follow-ups" in spec.md (proposals from the research, not decided by Martin).
@@ -84,6 +89,8 @@ X2  AssertionError: no deletion failed halfway; the update said: applied: nothin
 
 - Plan run, this branch without the migration: 16 passed, 5 failed (S1, S2, S4, S5, X2), 0 skipped; the comparison half of the done-check exits 0.
 - Plan run, scratch copy outside the repo with a trial migration of the planned shape: 21 passed, 0 failed, 0 skipped. `scripts/preview.py` wrote the same pages with and without it. `data/app.sqlite` had the same sha256 before and after; on a copy of it the migration was applied and all 5 results stayed.
+- Baseline run (verifier, commit 63d0fbf, before any build): `env -u HASS_TOKEN python3 -m pytest -q`: 16 passed, 5 failed, 0 skipped. Failing, all in tests/test_delete_old_results.py: every_result_from_before_2025_is_gone (S1), 31_december_2024_goes_and_1_january_2025_stays (S2), stats_page_shows_the_agreed_figures (S4), a_second_update_changes_nothing_more (S5), a_deletion_that_fails_halfway... (X2). Same as the check run's numbers; no other failure.
+- Baseline security: secrets `gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .` after `git fetch origin`: 3 commits scanned, no leaks found. Dependencies: no dependency audit configured: not verified.
 
 ## Lessons
 
