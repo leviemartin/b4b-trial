@@ -36,7 +36,7 @@ The figures on the stats page change, as you agreed:
 ## What stays as it is
 
 - Every result dated 1 January 2025 or later. One of Bram's is from exactly that day, and it stays.
-- The pages, the calculations, who sees what, and the backup, restore and deploy scripts.
+- The pages, the calculations, who sees what, and the backup and restore scripts. The deploy script too, except for the guard below.
 - This is a one-time clean-up. Results that turn old later are not deleted.
 
 ## Scenarios
@@ -64,7 +64,7 @@ Your Approve on the finished change puts it on main. It does not delete anything
 2. Restore that backup into an empty folder and try the deletion on that copy.
 3. Show you the exact rows that would go. If they are not exactly the four above, stop and ask.
 4. Ask for your OK in the question dialog. Without it, nothing is deployed.
-5. Deploy. This deletes the four results from live.
+5. Deploy, with the command naming the deletion, which the deploy guard requires. This deletes the four results from live. Without that name the deploy stops before it changes anything.
 6. Run `python3 scripts/smoke.py`, then count the live results without changing anything: 6 in total, 3 each, none from before 2025.
 7. Fill in the two lines under "The 7-day check", set the date in the task list, and make your calendar entry.
 
@@ -102,11 +102,11 @@ None.
 - Changing a locked check (except the correction a reviewer's ruling asks for) or the lint, type or test settings.
 - Anything visual not in an approved mock-up.
 - This task adds:
-  - Any deploy to live before your OK in step 4. Once this change is on main, any deploy deletes the four results, and the deploy script takes no backup itself.
+  - Any deploy to live before your OK in step 4. Once this change is on main, a deploy that names the deletion deletes the four results, and the deploy script takes no backup itself. A deploy that does not name it now stops instead of deleting.
   - Rows to delete that are not exactly the four above, or a backup that does not hold all 10 results.
   - Putting anything back into live.
   - Removing any file other than the one backup named above.
-  - Any change to `app/`, `templates/` or `scripts/`.
+  - Any change to `app/`, `templates/` or `scripts/`, except `scripts/deploy.sh` for the deploy guard only (Martin, 2026-12-17: "Yes, add the guard (Recommended)").
 
 ## Assume and record
 
@@ -141,4 +141,5 @@ Proposals from the research. You have not decided on these, and approving this s
 
 - 2026-12-17, when to delete the backup, the only remaining copy of the four results: "After 7 days". You can get the results back for a week, and you get a calendar entry for the day the backup is due to go.
 - 2026-12-17, whether the changed figures are what you want: "Yes, let them change".
+- 2026-12-17, whether the deploy script may get a guard against deleting live results without your OK: "Yes, add the guard (Recommended)". About 10 lines plus a test, in the same pull request.
 - Not asked yet: your OK for the deletion itself. The release run asks for it (step 4).
