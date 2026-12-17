@@ -21,6 +21,7 @@ Time budget: 2 hours
 | 12 | gemini-review | sonnet | 11624 | 7 | 2026-12-17 02:21 CET | 107936 | done: Gemini audit of the finished change, high risk |
 | 13 | reviewer | fable | 99865 | 7 | 2026-12-17 02:21 CET | 107936 | done: Security review of the deletion migration |
 | 14 | reviewer | opus | 81820 | 3 | 2026-12-17 02:24 CET | 113267 | done: Compare run: Fable security review and Gemini audit |
+| 15 | spec-writer | opus | 51955 | 1 | 2026-12-17 09:17 CET | 120656 | not finished: Record only: Martin allows the deploy guard |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
@@ -35,6 +36,7 @@ Details in `plan.md`.
 | # | slice | files | checks it turns green | status |
 |---|---|---|---|---|
 | 1 | The migration that deletes the old results | `migrations/0002_delete_results_before_2025.sql` (new) | S1, S2, S4, S5, X2; S3, S6 and X1 stay green | built, 21 passed, committed |
+| 2 | Fix F1: deploy guard | `scripts/deploy.sh`, `tests/test_deploy_guard.py` (new) | none of the locked checks; its own 7 tests | built, 28 passed, 0 failed, 0 skipped, committed |
 
 ## Running now
 
@@ -61,6 +63,12 @@ Details in `plan.md`.
 - Build run: before the file, 16 passed, 5 failed (S1, S2, S4, S5, X2), the failures for want of the deletion. After: 21 passed, 0 failed, 0 skipped; the comparison half of the done-check exits 0. No database was opened outside pytest's temporary folders; no deploy, smoke or backup script run.
 - Martin, 2026-12-17, question dialog, after review finding F1: "May the deploy script (scripts/deploy.sh) get a guard against deleting live results without your OK? ... Your approved spec said the deploy script stays as it is, so this needs your decision." He chose "Yes, add the guard (Recommended)": "About 10 lines plus a test, in the same pull request. A deploy that would delete results stops before it changes anything, unless the command names that deletion. The release run only does that after your OK. It doesn't stop someone who runs the database update on live by hand, or names the deletion without your OK." Recorded in spec.md ("What stays as it is", step 5, "Stop and ask"); scenarios, checks and lock line unchanged.
 - Record run, not done: the spec page (https://claude.ai/artifact/G2ex7ceX2VzgB56beNdrpo) is a Claude Doc and the Claude Docs connector's tools were not available in this session (ToolSearch found none; read_artifact refused it as a Doc). The page still shows the spec without the guard; spec.md on this branch is the current text.
+- Fix run (F1), problem shown first: `tests/test_deploy_guard.py` against the unchanged `deploy.sh`: 3 failed, 4 passed. The failing ones: "the deploy went through and deleted: applied: 0002_delete_results_before_2025.sql", a deploy naming only `0001_results.sql` also exit 0, and a later made-up deleting migration also exit 0. After the guard: 28 passed (21 + 7), 0 failed, 0 skipped.
+- Fix run, how the guard decides: live's database is copied (SQLite backup, opened read-only) to a throwaway folder; each migration live has not recorded is run on the copy; if the total row count over all tables falls, that migration is "deleting". This follows what a migration does, not its file name or wording (a text match misses `Delete\n From`). Chosen over the 10-line text-match prototype for that reason; cost: about 30 lines in `deploy.sh`, and a pending migration that is broken stops the deploy before anything changes (the same migration would fail at the real update anyway).
+- Fix run, how to name it: `B4B_DELETE_OK=<migration file name> scripts/deploy.sh` (several names separated by spaces). The refusal prints the exact command. Naming another file does not help.
+- Fix run, when the guard does not apply: no live database yet (the first deploy copies the made-up `data/app.sqlite`, nothing of value to lose). It leaves the deploy unchanged when nothing deleting is pending. No backup is taken (release step 1).
+- Fix run, order: the guard runs before `mkdir`, so a refused deploy does not even create the live folder; the test compares every file's checksum and every row before and after.
+- Fix run, not covered: `python3 -m app.db` on live by hand, and someone naming the file without Martin's OK (as Martin was told).
 
 ## Follow-ups
 See "Follow-ups" in spec.md (proposals from the research, not decided by Martin).
