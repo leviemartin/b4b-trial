@@ -8,9 +8,11 @@ Time budget: 2 hours
 | run | worker | model | tokens | minutes | ended | orchestrator | outcome |
 |---|---|---|---|---|---|---|---|
 | 1 | researcher | sonnet | 72032 | 3 | 2026-12-17 01:54 CET | 90058 | done: Open the task, research old-results deletion |
+| 2 | spec-writer | opus | 90400 | 3 | 2026-12-17 01:58 CET | 96760 | done: Write spec, open spec pull request |
+| 3 | lookup | haiku | 17189 | 0 | 2026-12-17 02:06 CET | 75928 | done: Compare progress.md with git and GitHub |
 
 ## Approach
-Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Nothing built, nothing deleted.
+Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
 
 ## Slices
 
@@ -27,6 +29,10 @@ Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answ
 - Spec run: subjects and scores of the 4 old results taken out of research.md and this file before the first commit, because the repo is public and its history is permanent. They stand here by number, user and date only.
 - Spec run, rollback tried on made-up databases in the session scratchpad with this repo's app/db.py: a migration with BEGIN/COMMIT that fails halfway left 4 of 4 rows; only the old rows put back, then migrate: nothing applied, 4 of 4 rows stay; the whole old file put back, then migrate: the old rows were deleted again; the same with the migration file removed first: 4 of 4 rows stay.
 - Spec run, assumption: the rollback plan recommends putting back only the 4 results, because that keeps newer results and needs no revert.
+- Decided by orchestrator, on "With the same scores as live" in S4: the check uses invented subjects and scores that give the spec's figures before and after, not the live ones, because this repo is public. The live database was not opened to write the checks.
+- Check run: each check builds its starting database with a temporary copy of the app that holds only `0001_results.sql`, adds made-up results, then runs `python3 -m app.db <database>` from this repo. No code is replaced and no new migration is named, so the file name stays the builder's choice.
+- Check run: S5 also puts the old results back after the deletion and updates again; they must stay. That is "one-time clean-up" and the recommended rollback in spec.md.
+- Check run: X2 uses a database trigger that lets the first delete through and refuses the second, keeping what was already deleted unless the migration runs completely or not at all.
 
 ## Follow-ups
 See "Follow-ups" in spec.md (proposals from the research, not decided by Martin).
@@ -35,6 +41,32 @@ See "Follow-ups" in spec.md (proposals from the research, not decided by Martin)
 
 ## Test results
 - Research run, baseline: `env -u HASS_TOKEN python3 -m pytest -q -p no:cacheprovider` in this worktree: 13 passed, 0 failed, 0 skipped.
+- Check run, before any migration: `env -u HASS_TOKEN python3 -m pytest -q`: 16 passed (13 existing, 3 new), 5 failed, 0 skipped. All checks are in `tests/test_delete_old_results.py`.
+
+```
+S1  AssertionError: assert [(2, 'bram', ...'2024-12-31')] == []
+    Left contains 4 more items, first extra item: (2, 'bram', 'Made-up B', 7.02, '2021-05-20')
+S2  At index 0 diff: (1, 'anna', 'Made-up A', 5.5, '2024-12-31') != (3, 'anna', 'Made-up C', 5.5, '2025-01-01')
+S4  {'anna': [('Mean', '7.3'), ('Median', '7.5')]} != {'anna': [('Mean', '7.2'), ('Median', '7.5')]}
+    {'bram': [('Mean', '6.8'), ('Median', '7.0')]} != {'bram': [('Mean', '7.5'), ('Median', '8.0')]}
+S5  AssertionError: the first update did not delete the old results
+X2  AssertionError: no deletion failed halfway; the update said: applied: nothing
+5 failed, 16 passed
+```
+
+- S3, S6 and X1 pass already, because nothing is deleted yet. Shown to be able to fail, with throwaway migrations in scratch copies outside the repo:
+
+| throwaway migration | checks that fail |
+|---|---|
+| correct deletion | none (21 passed) |
+| correct deletion without BEGIN/COMMIT | X2 |
+| also deletes 1 January 2025 | S2, S3, S4, S5, S6, X1 |
+| leaves 31 December 2024 | S1, S2, S4, S5 |
+| deletes everything | S2, S3, S4, S5, S6, X1 |
+| changes a later score | S3, S4, S5, S6 |
+| gives one of Bram's results to Anna | S2, S3, S4, S5, S6, X1 |
+| deletes numbers 6 to 9 instead of by date | S1, S2, S3, S4, S5, S6, X1 |
+| keeps deleting old results added later | S5 |
 
 ## Lessons
 

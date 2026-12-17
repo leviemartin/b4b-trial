@@ -45,14 +45,14 @@ The Check column stays empty until the check-writer names each test. All tests u
 
 | ID | Scenario | Check | May fake |
 |---|---|---|---|
-| S1 | After the deletion, every result from before 1 January 2025 is gone, for both users | | |
-| S2 | A result from 31 December 2024 goes; a result from 1 January 2025 stays | | |
-| S3 | Every later result is still there, with the same user, subject, score and date | | |
-| S4 | With the same scores as live, the stats page shows mean 7.2 and median 7.5 for Anna, and mean 7.5 and median 8.0 for Bram | | |
-| S5 | Running the update a second time changes nothing more | | |
-| S6 | A database without old results loses nothing | | |
-| X1 | After the deletion, Anna sees only her own results and Bram only his | | |
-| X2 | If the deletion fails halfway, every result is still there and the deletion is not recorded as done | | |
+| S1 | After the deletion, every result from before 1 January 2025 is gone, for both users | `test_every_result_from_before_2025_is_gone_for_both_users` | |
+| S2 | A result from 31 December 2024 goes; a result from 1 January 2025 stays | `test_31_december_2024_goes_and_1_january_2025_stays` | |
+| S3 | Every later result is still there, with the same user, subject, score and date | `test_every_later_result_is_still_there_unchanged` | |
+| S4 | With the same scores as live, the stats page shows mean 7.2 and median 7.5 for Anna, and mean 7.5 and median 8.0 for Bram | `test_stats_page_shows_the_agreed_figures_for_both_users` | |
+| S5 | Running the update a second time changes nothing more | `test_a_second_update_changes_nothing_more` | |
+| S6 | A database without old results loses nothing | `test_a_database_without_old_results_loses_nothing` | |
+| X1 | After the deletion, Anna sees only her own results and Bram only his | `test_after_the_deletion_each_user_sees_only_their_own_results` | |
+| X2 | If the deletion fails halfway, every result is still there and the deletion is not recorded as done | `test_a_deletion_that_fails_halfway_leaves_every_result_and_is_not_recorded` | |
 
 ## The step that cannot be undone
 
