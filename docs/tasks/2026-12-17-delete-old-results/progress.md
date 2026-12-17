@@ -22,6 +22,8 @@ Time budget: 2 hours
 | 13 | reviewer | fable | 99865 | 7 | 2026-12-17 02:21 CET | 107936 | done: Security review of the deletion migration |
 | 14 | reviewer | opus | 81820 | 3 | 2026-12-17 02:24 CET | 113267 | done: Compare run: Fable security review and Gemini audit |
 | 15 | spec-writer | opus | 51955 | 1 | 2026-12-17 09:17 CET | 120656 | not finished: Record only: Martin allows the deploy guard |
+| 16 | builder | sonnet | 43306 | 2 | 2026-12-17 09:19 CET | 124613 | done: Fix slice F1: deploy guard against unasked deletion |
+| 17 | tester | sonnet | 18550 | 0 | 2026-12-17 09:20 CET | 128772 | done: Full suite and security checks after fix slice F1 |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
@@ -204,6 +206,7 @@ X2  AssertionError: no deletion failed halfway; the update said: applied: nothin
 - Changes since lock commit 271f705 (`git diff --stat 271f705 HEAD`): migrations/0002_delete_results_before_2025.sql (+5), and under docs/tasks/: plan.md, progress.md, spec.md (+2: the line "Checks locked at: 271f705..."). Nothing else; no test or app file changed.
 - `data/app.sqlite` sha256 before and after the run: 547dd96ce35458e25e48df55f1c2625bfd1cfaa5fd43f683986cb36e32c84c2d, unchanged; git shows no change to it.
 - Final security: secrets `gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .` after `git fetch origin`: 4 commits scanned, no leaks found. Dependencies: no dependency audit configured: not verified.
+- Independent run after the fix slice (commit 71b3a9b): `env -u HASS_TOKEN python3 -m pytest -q`: 28 passed, 0 failed, 0 skipped (matches the builder's claim). `git diff --stat 271f705 HEAD`: only migrations/0002_delete_results_before_2025.sql, scripts/deploy.sh, tests/test_deploy_guard.py, docs/tasks/ files and docs/tasks/INDEX.md. Secrets: gitleaks on origin/main..HEAD after `git fetch origin`: 8 commits scanned, no leaks found. Dependencies: no dependency audit configured: not verified. `data/app.sqlite` sha256 unchanged by the run. /tmp listing identical before and after the run: no file left behind by the guard's scratch copy (deploy.sh uses `mktemp -d` with an EXIT trap).
 
 ## Lessons
 
