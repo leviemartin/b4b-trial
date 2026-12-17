@@ -14,6 +14,8 @@ Time budget: 2 hours
 | 5 | planner | opus | 58664 | 1 | 2026-12-17 02:10 CET | 80768 | not finished: Plan the slices and run the lane check |
 | 6 | tester | sonnet | 20807 | 0 | 2026-12-17 02:11 CET | 88060 | done: Baseline test run before slice 1 |
 | 7 | check-writer | opus | 87729 | 0 | 2026-12-17 02:11 CET | 88060 | done, resume of 4: Write and lock the acceptance checks S1-S6, X1, X2 |
+| 8 | builder | sonnet | 31640 | 1 | 2026-12-17 02:12 CET | 93182 | done: Build slice 1: the migration that deletes the old results |
+| 9 | tester | sonnet | 18663 | 0 | 2026-12-17 02:12 CET | 96932 | done: Full suite and security checks after slice 1 |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
@@ -91,6 +93,10 @@ X2  AssertionError: no deletion failed halfway; the update said: applied: nothin
 - Plan run, scratch copy outside the repo with a trial migration of the planned shape: 21 passed, 0 failed, 0 skipped. `scripts/preview.py` wrote the same pages with and without it. `data/app.sqlite` had the same sha256 before and after; on a copy of it the migration was applied and all 5 results stayed.
 - Baseline run (verifier, commit 63d0fbf, before any build): `env -u HASS_TOKEN python3 -m pytest -q`: 16 passed, 5 failed, 0 skipped. Failing, all in tests/test_delete_old_results.py: every_result_from_before_2025_is_gone (S1), 31_december_2024_goes_and_1_january_2025_stays (S2), stats_page_shows_the_agreed_figures (S4), a_second_update_changes_nothing_more (S5), a_deletion_that_fails_halfway... (X2). Same as the check run's numbers; no other failure.
 - Baseline security: secrets `gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .` after `git fetch origin`: 3 commits scanned, no leaks found. Dependencies: no dependency audit configured: not verified.
+- Final verifier run (commit e89872b, after the last slice): `env -u HASS_TOKEN python3 -m pytest -q`: 21 passed, 0 failed, 0 skipped. Matches the builder's claim. Baseline was 16 passed, 5 failed; the 5 (S1, S2, S4, S5, X2) now pass, no new failure.
+- Changes since lock commit 271f705 (`git diff --stat 271f705 HEAD`): migrations/0002_delete_results_before_2025.sql (+5), and under docs/tasks/: plan.md, progress.md, spec.md (+2: the line "Checks locked at: 271f705..."). Nothing else; no test or app file changed.
+- `data/app.sqlite` sha256 before and after the run: 547dd96ce35458e25e48df55f1c2625bfd1cfaa5fd43f683986cb36e32c84c2d, unchanged; git shows no change to it.
+- Final security: secrets `gitleaks git --redact --no-banner --log-opts="origin/main..HEAD" .` after `git fetch origin`: 4 commits scanned, no leaks found. Dependencies: no dependency audit configured: not verified.
 
 ## Lessons
 
