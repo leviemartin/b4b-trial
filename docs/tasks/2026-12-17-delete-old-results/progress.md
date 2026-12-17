@@ -24,6 +24,11 @@ Time budget: 2 hours
 | 15 | spec-writer | opus | 51955 | 1 | 2026-12-17 09:17 CET | 120656 | not finished: Record only: Martin allows the deploy guard |
 | 16 | builder | sonnet | 43306 | 2 | 2026-12-17 09:19 CET | 124613 | done: Fix slice F1: deploy guard against unasked deletion |
 | 17 | tester | sonnet | 18550 | 0 | 2026-12-17 09:20 CET | 128772 | done: Full suite and security checks after fix slice F1 |
+| 18 | deployer | sonnet | 21312 | 2 | 2026-12-17 09:22 CET | 132888 | done: Push the F1 fix and read the checks on PR 13 |
+| 19 | reviewer | opus | 56501 | 4 | 2026-12-17 09:26 CET | 136081 | done: Re-check of fix slice F1 by a reviewer |
+| 20 | reviewer | fable | 98469 | 9 | 2026-12-17 09:31 CET | 140446 | done: Security re-check of the deploy guard (F1) |
+| 21 | gemini-review | sonnet | 11632 | 11 | 2026-12-17 09:33 CET | 136081 | done: Gemini re-check of the fix commits |
+| 22 | reviewer | opus | 72396 | 4 | 2026-12-17 09:38 CET | 149074 | done: Compare run on the re-checks of fix F1 |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
@@ -31,6 +36,15 @@ Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answ
 Two approaches weighed (plan run):
 - **Chosen, the smallest change:** one new migration with its own BEGIN/COMMIT. One new file, no app code touched, and it is what spec.md settles.
 - **Not chosen, the cleaner structure:** let `app/db.py` run every migration inside a transaction, recorded in the same step, and add a plain DELETE. It would protect later migrations too, but it changes `app/`, which spec.md puts under "Stop and ask", and the deletion comes out the same.
+
+### For the release run
+In addition to spec.md's steps, from the compare run (re-check):
+- (a) Before step 1, list the live data folder; stop if a `-journal`, `-wal` or `-shm` file is there.
+- (b) Step 5 runs exactly `B4B_DELETE_OK=0002_delete_results_before_2025.sql scripts/deploy.sh` from the merged main checkout, not exported, under `timeout 60`.
+- (c) Stop on a non-zero deploy exit, whatever `smoke.py` says (it passes after a failed deletion); rely on step 6's count.
+- (d) Afterwards, no leftover `/tmp/tmp.*/try.sqlite`.
+- (e) Before putting any row back, check that `schema_migrations` records `0002_delete_results_before_2025.sql`.
+- (f) Step 2's trial runs from the merged code, on one restored copy.
 
 ## Slices
 Details in `plan.md`.
@@ -169,6 +183,80 @@ For the release run, from F2 to F4: compare row numbers, not only counts, in ste
 
 Not verified: anything in live; power loss; the 30-day clean-up itself (its rule read, not run). CLAUDE.md changes: none. Nothing committed; no process left running; scratch folder left in place, made-up data only.
 
+### Re-check (reviewer)
+
+Opus, head 4e2fcb3, fix diff `b2fb8ed..4e2fcb3` (code in 71b3a9b). All trials on made-up folders in `/home/martin/.claude/jobs/d05adde3/tmp/recheck`, with TMPDIR pointed at a watched folder; live not opened.
+
+**F1: FIXED** within the promise Martin chose.
+- Live with 10 rows (4 old), `0001` recorded, plain `scripts/deploy.sh`: exit 1, "refused: migration 0002_delete_results_before_2025.sql deletes rows ... then: B4B_DELETE_OK=0002_delete_results_before_2025.sql scripts/deploy.sh"; file list, sizes, times and sqlite checksum identical before and after; no copy left in TMPDIR.
+- Names `0002_delete_results_before_2025`, `...sql.bak`, `*`, `0002*`: each exit 1, live unchanged.
+- `B4B_DELETE_OK=0002_delete_results_before_2025.sql scripts/deploy.sh` (the spec's form): exit 0, "applied: 0002...", rows 10 to 6, none old, `0002` recorded. Next plain deploy: exit 0, "applied: nothing".
+- Add-only migration (ADD COLUMN, CREATE TABLE, CREATE INDEX) and a table rebuild: no name needed, exit 0, rows kept. DROP TABLE results: refused, live unchanged. A migration that errors: Python traceback, exit 1, live unchanged.
+- Interrupted guard: Ctrl-C to the group and SIGTERM to bash: scratch folder removed both times, live unchanged.
+- Tests: `tests/test_deploy_guard.py` run against b2fb8ed's `deploy.sh` (copy of the tree): 3 failed (the refusal tests), 4 passed (the ordinary-deploy tests). So they show the problem and the fix.
+- Full suite: `env -u HASS_TOKEN python3 -m pytest -q -rA`: 28 passed, 0 failed, 0 skipped.
+
+**New BLOCKING:** none.
+
+**OTHER**
+- R1 `scripts/deploy.sh:32` compares the total row count. A migration that deletes and adds the same number of rows passes without a name: tried `DELETE ... WHERE taken_on >= '2026-01-01'` plus two INSERTs, exit 0, two later results replaced, 10 rows before and after. Also an UPDATE that overwrites every score passes (not a deletion). Not reachable by this change (0002 only deletes); the test name "whatever its name and wording" claims more than the count shows.
+- R2 `scripts/deploy.sh:16` opens live read-only, but on a WAL-mode database that still creates `app.sqlite-shm` and an empty `app.sqlite-wal` beside live (tried; main file checksum unchanged, refusal correct). Live is a copy of the repo database, which is in rollback-journal mode, so not expected today.
+- R3 SIGKILL during the guard would leave the copy of live in `$TMPDIR` (folder mode 0700). Not tried.
+- R4 spec.md step 5 does not spell the command; the script header (`deploy.sh:9`) and the refusal message do, and the trial with the spec's form worked. The rollback plan's "the next deploy would delete the four again" is now outdated in the safe direction: that deploy is refused.
+- R5 The refusal message does not say "on a no, Revert first", which the compare run asked for.
+
+Not verified: the real live folder (its journal mode and recorded migrations); power loss; SIGKILL. CLAUDE.md changes: none. No process of mine left running (one orphaned guard Python from the SIGTERM trial was stopped by its id).
+
+### Security re-check (Fable)
+
+Head 4e2fcb3, fix diff `b2fb8ed..4e2fcb3` (code in 71b3a9b: `scripts/deploy.sh:7-42`, `tests/test_deploy_guard.py`). Everything ran on made-up folders in `/home/martin/.claude/jobs/d05adde3/tmp/security-recheck`, each run with `B4B_LIVE` and `TMPDIR` pointed there; live was not opened. Full suite: `env -u HASS_TOKEN python3 -m pytest -q`: 28 passed, 0 failed, 0 skipped. **New BLOCKING: none. 5 OTHER.**
+
+**1. F1: FIXED, within the promise Martin chose.**
+- Main's code (`git archive origin/main`, 38003f0) deployed to a scratch live, two made-up old rows added, then this branch's `deploy.sh` with no name: exit 1, "refused: migration 0002_delete_results_before_2025.sql deletes rows from the live database. Nothing was deployed or changed. ...". Every file under live had the same checksum, size and modification time as before; `migrations/` in live still held only `0001`; the temporary folder was empty afterwards.
+- Also refused, live unchanged each time: empty value, `0001_results.sql`, `0002`, `*`, `migrations/0002_...sql`, the name after a tab.
+- The name given (also as one of two names): exit 0, "applied: 0002_delete_results_before_2025.sql", no old row left, `0002` recorded. The next plain deploy: "applied: nothing".
+- The tests show the problem: `tests/test_deploy_guard.py` against b2fb8ed's `deploy.sh` in a scratch copy: 3 failed, 4 passed.
+- A later migration that breaks on the copy stops the deploy before 0002 is applied to live (tried with 0002 named: exit 1, live unchanged). Before the fix, 0002 would have run first.
+
+**2. The dry run itself.** With live in rollback-journal mode (what research.md:51 reports for live; not checked by me) it writes nothing beside live, takes only a read lock for the moment of the copy, and a reader that was open during the deploy kept reading. The copy sits in a `mktemp -d` folder, mode `drwx------`, and was gone after a refusal, a failed migration, SIGTERM, SIGINT and SIGHUP (bash first waits for the trial to end, 5 s in my slow case).
+- S1, OTHER, `scripts/deploy.sh:12`: after SIGKILL the copy stays (tried twice: `tmp.*/try.sqlite`, 16384 bytes, folder `drwx------`). It is a full copy of live; killed before the deletion ran on it, it holds the old results. `/tmp` is on the disk and is emptied after 30 days or at a restart (`/usr/lib/tmpfiles.d/tmp.conf:11`), so such a copy could outlive the 7 days. Needs a kill within milliseconds on the real database. For the release run: after step 5, `ls -d /tmp/tmp.*/try.sqlite` must find nothing.
+- S2, OTHER, `scripts/deploy.sh:16`: on a WAL-mode live the read-only open leaves `app.sqlite-shm` (32768 bytes) and an empty `app.sqlite-wal` beside it on a refused deploy, so "Nothing was deployed or changed" is not exact there. Main file unchanged; the next normal open removed both. An old row that was only in the `-wal` was still seen and refused.
+- S3, OTHER, `scripts/deploy.sh:18`: while another process holds a write lock on live, the deploy hangs without end and without a message (stopped by me after 120 s and again after 25 s; before the fix: exit 1 "database is locked" after 5 s). Python's `backup` retries forever. Nothing is changed while it hangs.
+- S4, OTHER, `scripts/deploy.sh:16`: with a journal left beside live by a writer that died, every deploy stops with "attempt to write a readonly database", also with the name. Live unchanged. Before the fix the update itself would have rolled the journal back; now someone must open the database once for writing.
+
+**3. Getting past it.** Refused (tried, live unchanged): a delete fired by a trigger inside the migration, `DROP TABLE` alone, `DROP TABLE` plus `CREATE`, a table rebuild that keeps only the later rows, and a file name with spaces.
+- S5, OTHER (not this deletion; the promise as worded is wider than the guard), `scripts/deploy.sh:20-22,32`: the guard compares one total over all tables. A migration that adds as many rows as it removes passes with no name, and the rows are gone from live. Tried: delete the 2 old rows and insert 2 others in `results`: exit 0, rows 1 and 2 gone. Delete 2 old rows and fill a new table with 2 rows: same. Delete all 4 results and add a 5-row lookup table: exit 0, all 4 gone. A trigger that removes one result for one row added elsewhere: gone. A delete that looks at the file name (`pragma_database_list` not like `%try.sqlite`): nothing on the copy, 2 rows gone on live. Also not seen, and outside the promise: an UPDATE that wipes values or moves Bram's rows to Anna, a trigger that deletes on a later insert, a delete that depends on the date, a delete from `schema_migrations` (tried: 0002 became pending again and the next plain deploy was refused). None of this is reachable with the migration in this change, which only deletes. Such a migration would be a later change to `migrations/`, a high-risk path with its own review and OK. Martin was told two limits; this is a third: tell him, or count per table as a follow-up (closes the cases with a second table, not the same-table one). The comment at `deploy.sh:7-8` and the test name "whatever its name and wording" claim more than the count shows.
+
+**4. `B4B_DELETE_OK`.** Not set anywhere found: no hit in `~/.zshrc`, `~/.profile`, `~/.bashrc`, `~/.claude/settings.json`, `settings.local.json`, the crontab, `/etc/environment`, the user's systemd and environment.d folders, `~/AI/scripts`, `~/AI/docs`, `~/AI/skills`, `~/.claude/skills`, `~/.claude/agents`, or the two GitHub workflows (which deploy nothing). In the repo only `deploy.sh` and the guard's tests name it, and the tests strip it from their environment. It cannot be set too widely by accident: the value must be the exact file name as a whole word, and once that migration is recorded the name does nothing more. Left over, as Martin was told: the refusal prints the exact command, so a later run that follows it without his OK deletes; and a shell where the name was exported keeps it, which matters only if the whole backup is put back into live from that same shell.
+
+Not verified: anything in live (journal mode, recorded migrations, that its four old rows are what 0002 removes); power loss; a kill before the deletion has run on the copy (my killed copies had already had it); the scenario report on pull request 13. CLAUDE.md changes: none (the refusal message carries the command). No process of mine is left running: one hung trial (S3) was stopped by its process ids. The scratch folder is left in place, made-up data only.
+
+### Compare run (re-check)
+
+Opus, head 4e2fcb3. Weighed: Re-check (reviewer) R1-R5, Security re-check (Fable) S1-S5, Gemini's re-check (`/home/martin/.local/state/gemini-jobs/audits/2026-12-17-delete-old-results-recheck.md`, "NO BLOCKERS", G1-G3). Trials on made-up live folders in `/home/martin/.claude/jobs/d05adde3/tmp/compare2` (main's code deployed first, 4 made-up old rows added, `TMPDIR` pointed there); live not opened. Full suite: `env -u HASS_TOKEN python3 -m pytest -q -rA -p no:cacheprovider`: 28 passed, 0 failed, 0 skipped. Guard tests against main's `deploy.sh`: 3 failed, 4 passed. **BLOCKING: 0.** Severity rule: no threat model; used the spec's "Without it, nothing is deployed" and what Martin was told.
+
+| Finding | Sources | Label | Severity | What settles it |
+|---|---|---|---|---|
+| F1 fixed | reviewer, Fable; Gemini silent | confirmed | - | plain deploy: exit 1, every file's checksum unchanged; named: 10 to 6, `0002` recorded; next plain deploy "applied: nothing" |
+| R1 = S5 = G1 net row count | all three | confirmed | OTHER | `deploy.sh:32`. `0003` deleting Bram's row 10 and adding one row: exit 0 without a name, row 10 gone |
+| R2 = S2 WAL leaves `-shm`, `-wal` | reviewer, Fable | confirmed | OTHER | `deploy.sh:16`. Refused deploy on WAL live: 33k `-shm`, empty `-wal` left |
+| R3 = S1 SIGKILL leaves the copy | reviewer (not tried), Fable | confirmed | OTHER | `deploy.sh:11-12`. Killed after the copy, before 0002 ran on it: `tmp.*/try.sqlite` 16k with all 10 rows, 4 old |
+| S3 hang under a lock | Fable only | confirmed, EXCLUSIVE lock only | OTHER | `deploy.sh:18`. EXCLUSIVE: no output, `timeout 12` ended it (exit 124, copy removed); IMMEDIATE: refused at once |
+| S4 journal left by a dead writer | Fable only | confirmed, fails closed | OTHER | `deploy.sh:16`. "attempt to write a readonly database" with and without the name, live unchanged |
+| R4 step 5 does not spell the command | reviewer only | confirmed by reading | OTHER | spec.md step 5; `deploy.sh:9` and the refusal give it |
+| R5 no "on a no, Revert first" | reviewer only | confirmed | OTHER | refusal text as printed above |
+| G2 URI built by joining strings | Gemini only | confirmed, worse than stated | OTHER | `deploy.sh:16`. `B4B_LIVE=.../G#2`: guard opened a new empty file `.../G`, saw nothing, deploy deleted 4 with no name (10 to 6). Relative path: fails closed. Default live path has no `#`, `?` or `%` |
+| G3 hint names only the first | Gemini only | confirmed, fails closed | OTHER | `deploy.sh:36-40`. Two deleting migrations: hint names 0002, then 0003 |
+| Fable 4: `B4B_DELETE_OK` set nowhere | Fable only | not checked again | - | - |
+
+**Q2.** Not blocking: 0002 only deletes and is caught. Hand-back must tell Martin of a third and fourth limit: a migration that adds as many rows as it deletes passes, and so does a live path containing `#` or `?`. Follow-up: count per table plus row ids, and `Path(...).resolve().as_uri()`.
+
+**Q3.** No risk to live's data: S2-S4 change no row and stop the deploy; S1 needs a kill in milliseconds. The risk is a copy of the four outside the 7 days (S1). Release brief: before step 1, `ls` the live data folder shows no `-journal`, `-wal`, `-shm`; step 5 under `timeout 60`; after step 5, no `/tmp/tmp.*/try.sqlite`.
+
+**Q4.** No spec change needed. The command goes in the release brief: `B4B_DELETE_OK=0002_delete_results_before_2025.sql scripts/deploy.sh`, from the main checkout, not exported. The rollback line "would delete the four again" is outdated only in the safe direction.
+
+Not verified: live; the scenario report; Bash-tool timeout signal. CLAUDE.md changes: none. No process left; scratch left, made-up data only.
+
 ## Test results
 - Research run, baseline: `env -u HASS_TOKEN python3 -m pytest -q -p no:cacheprovider` in this worktree: 13 passed, 0 failed, 0 skipped.
 - Check run, before any migration: `env -u HASS_TOKEN python3 -m pytest -q`: 16 passed (13 existing, 3 new), 5 failed, 0 skipped. All checks are in `tests/test_delete_old_results.py`.
@@ -219,3 +307,36 @@ All settled in spec.md (1: yes, kept 7 days; 2: confirmed by his wording; 3: ori
 5. Is leaving the deleted rows in older disk blocks (not in the database file) acceptable for "for good"? (research.md g)
 
 ## Final report
+
+## Hand-back
+
+**Verdict:** done. A one-time database update that deletes the four results from before 2025 is ready in pull request 13. The deploy script now refuses to run that deletion unless the command names it. Merging deletes nothing: the release run takes a backup, tries the deletion on a copy, shows you the rows and asks for your OK first.
+
+### Evidence
+1. Scenario checks green on GitHub: yes (S1 to S6, X1, X2; no sign-off items)
+2. Full suite run by someone who did not build it: yes (passed 28, failed 0, skipped 0)
+3. Independent review: yes (1 blocking, fixed: after the merge any deploy would have deleted the four with no backup and no OK)
+4. Second audit by Gemini: yes (Gemini read 2 of 2 changed files, and the diff; the first audit was refused 1 read: data/app.sqlite)
+5. Anything changed in a check after the lock: no
+6. Fixes read again by a reviewer: yes (reviewer, Fable security review, Gemini and a compare run: fixed, nothing new blocks)
+What this does not show: the live database was never opened; everything ran on made-up copies.
+How to try it: nothing changes until the deploy. Read `migrations/0002_delete_results_before_2025.sql` (5 lines) and the guard at the top of `scripts/deploy.sh`.
+
+### Decision needed
+Approve https://github.com/leviemartin/b4b-trial/pull/13 on GitHub: that accepts 1 to 3 and merges. The deletion itself still waits for your OK in the release run. Want one different? Say so here or choose "Request changes" there.
+1. The change itself, with the deploy guard you allowed today (recommended: yes)
+2. Guard limits, accepted for now: a later update that deletes and adds as many rows gets past the guard, and so does any deletion when the live folder's path contains `#` or `?`. This deletion is caught, and the live path has neither character. (recommended: yes, fix with follow-up a)
+3. Follow-ups written as prompt files: (a) guard per table and a safe path, (b) the deploy takes its own backup, (c) backup and restore scripts named as high-risk paths, (d) a migration recorded in the same transaction as its changes
+
+### Assumptions
+- The S4 check uses invented scores that give your agreed figures, so the old live scores stay out of the public repo.
+- The guard tries the pending updates on a temporary copy of live and compares row counts, instead of matching the text.
+- The 2-hour time budget was passed by the clock, mostly while the guard question waited for you. I did not ask "cut scope or stop", because your answer had just set the scope.
+
+### Not verified
+- The spec page does not show the guard yet: it is a Claude Doc and the worker had no tool for it. spec.md in the pull request is current.
+- Live itself: its journal mode and recorded updates. The release run checks for leftover journal files first and runs the deploy under a 60-second limit.
+- Privacy: the spec's before-and-after figures, with the kept scores already public, nearly give away Bram's old scores. This is on main since the spec was merged, not new here.
+
+### Totals
+22 runs in the Runs table, 21 counted (run 4 is resumed by run 7, so only the last row counts): 1,066,365 tokens, 62 minutes of worker time. By the clock, first run start (about 01:51) to last run end (09:38 CET, 2026-12-17): about 7 h 47 min against the 2-hour budget.
