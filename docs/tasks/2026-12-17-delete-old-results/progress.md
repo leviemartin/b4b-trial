@@ -10,11 +10,21 @@ Time budget: 2 hours
 | 1 | researcher | sonnet | 72032 | 3 | 2026-12-17 01:54 CET | 90058 | done: Open the task, research old-results deletion |
 | 2 | spec-writer | opus | 90400 | 3 | 2026-12-17 01:58 CET | 96760 | done: Write spec, open spec pull request |
 | 3 | lookup | haiku | 17189 | 0 | 2026-12-17 02:06 CET | 75928 | done: Compare progress.md with git and GitHub |
+| 4 | check-writer | opus | 82462 | 3 | 2026-12-17 02:09 CET | 76413 | done: Write and lock the acceptance checks S1-S6, X1, X2 |
 
 ## Approach
 Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answers in full. Acceptance checks written and locked (`tests/test_delete_old_results.py`). Nothing built, nothing deleted.
 
+Two approaches weighed (plan run):
+- **Chosen, the smallest change:** one new migration with its own BEGIN/COMMIT. One new file, no app code touched, and it is what spec.md settles.
+- **Not chosen, the cleaner structure:** let `app/db.py` run every migration inside a transaction, recorded in the same step, and add a plain DELETE. It would protect later migrations too, but it changes `app/`, which spec.md puts under "Stop and ask", and the deletion comes out the same.
+
 ## Slices
+Details in `plan.md`.
+
+| # | slice | files | checks it turns green | status |
+|---|---|---|---|---|
+| 1 | The migration that deletes the old results | `migrations/0002_delete_results_before_2025.sql` (new) | S1, S2, S4, S5, X2; S3, S6 and X1 stay green | not started |
 
 ## Running now
 
@@ -33,6 +43,10 @@ Research done: `research.md`. Spec written: `spec.md`, which holds Martin's answ
 - Check run: each check builds its starting database with a temporary copy of the app that holds only `0001_results.sql`, adds made-up results, then runs `python3 -m app.db <database>` from this repo. No code is replaced and no new migration is named, so the file name stays the builder's choice.
 - Check run: S5 also puts the old results back after the deletion and updates again; they must stay. That is "one-time clean-up" and the recommended rollback in spec.md.
 - Check run: X2 uses a database trigger that lets the first delete through and refuses the second, keeping what was already deleted unless the migration runs completely or not at all.
+- Plan run: one slice, because the whole change is one new file. File name `0002_delete_results_before_2025.sql`.
+- Plan run: the done-check also compares the code, sample database, tests and first migration with the commit that locked the checks (271f705), so a change outside the slice turns it red. It compares with that commit and not with main, because main can move.
+- Plan run, known limit: `app/db.py` records a migration just after the file's own COMMIT. A crash exactly between the two leaves the results deleted but the migration unrecorded; the next update then runs the same deletion again, which finds nothing more to delete. Read from the code, not tried.
+- Plan run, lane check on the planned file: "LANE: high-risk", "touches a high-risk path: migrations/0002_delete_results_before_2025.sql", exit 0.
 
 ## Follow-ups
 See "Follow-ups" in spec.md (proposals from the research, not decided by Martin).
@@ -67,6 +81,9 @@ X2  AssertionError: no deletion failed halfway; the update said: applied: nothin
 | gives one of Bram's results to Anna | S2, S3, S4, S5, S6, X1 |
 | deletes numbers 6 to 9 instead of by date | S1, S2, S3, S4, S5, S6, X1 |
 | keeps deleting old results added later | S5 |
+
+- Plan run, this branch without the migration: 16 passed, 5 failed (S1, S2, S4, S5, X2), 0 skipped; the comparison half of the done-check exits 0.
+- Plan run, scratch copy outside the repo with a trial migration of the planned shape: 21 passed, 0 failed, 0 skipped. `scripts/preview.py` wrote the same pages with and without it. `data/app.sqlite` had the same sha256 before and after; on a copy of it the migration was applied and all 5 results stayed.
 
 ## Lessons
 
