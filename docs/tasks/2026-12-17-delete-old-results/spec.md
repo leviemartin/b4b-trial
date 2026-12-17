@@ -36,7 +36,7 @@ The figures on the stats page change, as you agreed:
 ## What stays as it is
 
 - Every result dated 1 January 2025 or later. One of Bram's is from exactly that day, and it stays.
-- The pages, the calculations, who sees what, and the backup, restore and deploy scripts.
+- The pages, the calculations, who sees what, and the backup and restore scripts. The deploy script too, except for the guard below.
 - This is a one-time clean-up. Results that turn old later are not deleted.
 
 ## Scenarios
@@ -45,14 +45,16 @@ The Check column stays empty until the check-writer names each test. All tests u
 
 | ID | Scenario | Check | May fake |
 |---|---|---|---|
-| S1 | After the deletion, every result from before 1 January 2025 is gone, for both users | | |
-| S2 | A result from 31 December 2024 goes; a result from 1 January 2025 stays | | |
-| S3 | Every later result is still there, with the same user, subject, score and date | | |
-| S4 | With the same scores as live, the stats page shows mean 7.2 and median 7.5 for Anna, and mean 7.5 and median 8.0 for Bram | | |
-| S5 | Running the update a second time changes nothing more | | |
-| S6 | A database without old results loses nothing | | |
-| X1 | After the deletion, Anna sees only her own results and Bram only his | | |
-| X2 | If the deletion fails halfway, every result is still there and the deletion is not recorded as done | | |
+| S1 | After the deletion, every result from before 1 January 2025 is gone, for both users | `test_every_result_from_before_2025_is_gone_for_both_users` | |
+| S2 | A result from 31 December 2024 goes; a result from 1 January 2025 stays | `test_31_december_2024_goes_and_1_january_2025_stays` | |
+| S3 | Every later result is still there, with the same user, subject, score and date | `test_every_later_result_is_still_there_unchanged` | |
+| S4 | With the same scores as live, the stats page shows mean 7.2 and median 7.5 for Anna, and mean 7.5 and median 8.0 for Bram | `test_stats_page_shows_the_agreed_figures_for_both_users` | |
+| S5 | Running the update a second time changes nothing more | `test_a_second_update_changes_nothing_more` | |
+| S6 | A database without old results loses nothing | `test_a_database_without_old_results_loses_nothing` | |
+| X1 | After the deletion, Anna sees only her own results and Bram only his | `test_after_the_deletion_each_user_sees_only_their_own_results` | |
+| X2 | If the deletion fails halfway, every result is still there and the deletion is not recorded as done | `test_a_deletion_that_fails_halfway_leaves_every_result_and_is_not_recorded` | |
+
+Checks locked at: `271f705c287c663d636c4401995927cf994ad564`
 
 ## The step that cannot be undone
 
@@ -62,7 +64,7 @@ Your Approve on the finished change puts it on main. It does not delete anything
 2. Restore that backup into an empty folder and try the deletion on that copy.
 3. Show you the exact rows that would go. If they are not exactly the four above, stop and ask.
 4. Ask for your OK in the question dialog. Without it, nothing is deployed.
-5. Deploy. This deletes the four results from live.
+5. Deploy, with the command naming the deletion, which the deploy guard requires. This deletes the four results from live. Without that name the deploy stops before it changes anything.
 6. Run `python3 scripts/smoke.py`, then count the live results without changing anything: 6 in total, 3 each, none from before 2025.
 7. Fill in the two lines under "The 7-day check", set the date in the task list, and make your calendar entry.
 
@@ -100,11 +102,11 @@ None.
 - Changing a locked check (except the correction a reviewer's ruling asks for) or the lint, type or test settings.
 - Anything visual not in an approved mock-up.
 - This task adds:
-  - Any deploy to live before your OK in step 4. Once this change is on main, any deploy deletes the four results, and the deploy script takes no backup itself.
+  - Any deploy to live before your OK in step 4. Once this change is on main, a deploy that names the deletion deletes the four results, and the deploy script takes no backup itself. A deploy that does not name it now stops instead of deleting.
   - Rows to delete that are not exactly the four above, or a backup that does not hold all 10 results.
   - Putting anything back into live.
   - Removing any file other than the one backup named above.
-  - Any change to `app/`, `templates/` or `scripts/`.
+  - Any change to `app/`, `templates/` or `scripts/`, except `scripts/deploy.sh` for the deploy guard only (Martin, 2026-12-17: "Yes, add the guard (Recommended)").
 
 ## Assume and record
 
@@ -139,4 +141,5 @@ Proposals from the research. You have not decided on these, and approving this s
 
 - 2026-12-17, when to delete the backup, the only remaining copy of the four results: "After 7 days". You can get the results back for a week, and you get a calendar entry for the day the backup is due to go.
 - 2026-12-17, whether the changed figures are what you want: "Yes, let them change".
+- 2026-12-17, whether the deploy script may get a guard against deleting live results without your OK: "Yes, add the guard (Recommended)". About 10 lines plus a test, in the same pull request.
 - Not asked yet: your OK for the deletion itself. The release run asks for it (step 4).
