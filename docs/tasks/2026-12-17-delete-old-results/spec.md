@@ -54,6 +54,8 @@ The Check column stays empty until the check-writer names each test. All tests u
 | X1 | After the deletion, Anna sees only her own results and Bram only his | `test_after_the_deletion_each_user_sees_only_their_own_results` | |
 | X2 | If the deletion fails halfway, every result is still there and the deletion is not recorded as done | `test_a_deletion_that_fails_halfway_leaves_every_result_and_is_not_recorded` | |
 
+Checks locked at: `271f705c287c663d636c4401995927cf994ad564`
+
 ## The step that cannot be undone
 
 Your Approve on the finished change puts it on main. It does not delete anything: the deletion happens at the deploy, and that waits for a separate OK from you. The release run does this, in this order:
